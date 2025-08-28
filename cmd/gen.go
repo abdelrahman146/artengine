@@ -17,13 +17,15 @@ import (
 
 // Variables to hold the flag values
 var (
-	outputSizeStr  string
-	tileSize       int
-	border         int
-	bgColorHex     string
-	borderColorHex string
-	bgSize         string
-	bgPosition     string
+	outputSizeStr   string
+	tileSize        int
+	border          int
+	bgColorHex      string
+	borderColorHex  string
+	bgSize          string
+	bgPosition      string
+	tileGap         int
+	tileGapColorHex string
 )
 
 // genCmd represents the gen command
@@ -49,6 +51,11 @@ It provides CSS-like controls for sizing, positioning, and background color to f
 		}
 
 		borderColor, err := parseHexColor(borderColorHex)
+		if err != nil {
+			return err
+		}
+
+		tileGapColor, err := parseHexColor(tileGapColorHex)
 		if err != nil {
 			return err
 		}
@@ -120,8 +127,16 @@ It provides CSS-like controls for sizing, positioning, and background color to f
 
 		for y := 0; y < outputHeight; y += tileSize {
 			for x := 0; x < outputWidth; x += tileSize {
-				// Check if the tile is inside the border
-				if x >= marginInPixels && x < outputWidth-marginInPixels && y >= marginInPixels && y < outputHeight-marginInPixels {
+				// First, fill the entire tile area with the gap color
+				if tileGap > 0 && tileGapColor != color.Transparent {
+					cellRect := image.Rect(x, y, x+tileSize, y+tileSize)
+					draw.Draw(outputImage, cellRect, &image.Uniform{tileGapColor}, image.Point{}, draw.Src)
+				}
+
+				var finalTileColor color.Color
+				isContentTile := x >= marginInPixels && x < outputWidth-marginInPixels && y >= marginInPixels && y < outputHeight-marginInPixels
+
+				if isContentTile {
 					// Find the corresponding region in the source image
 					sourceStartX := (float64(x) - offsetX) * scaleX
 					sourceStartY := (float64(y) - offsetY) * scaleY
@@ -130,12 +145,15 @@ It provides CSS-like controls for sizing, positioning, and background color to f
 
 					avgColor := calculateAverageColor(sourceImage, int(sourceStartX), int(sourceStartY), int(sourceEndX), int(sourceEndY))
 					if avgColor != color.Transparent {
-						drawTile(outputImage, x, y, tileSize, avgColor)
+						finalTileColor = avgColor
+					} else {
+						finalTileColor = backgroundColor // Use background color for empty content areas
 					}
 				} else {
 					// This is a border tile
-					drawTile(outputImage, x, y, tileSize, borderColor)
+					finalTileColor = borderColor
 				}
+				drawTile(outputImage, x, y, tileSize, tileGap, finalTileColor)
 			}
 		}
 
@@ -173,6 +191,8 @@ func init() {
 	genCmd.Flags().IntVarP(&border, "border", "b", 1, "Border around the artwork in tiles.")
 	genCmd.Flags().StringVar(&bgColorHex, "bg-color", "transparent", "Background color in hex format (e.g., #RRGGBB) or 'transparent'.")
 	genCmd.Flags().StringVar(&borderColorHex, "border-color", "transparent", "Color of the border tiles in hex format or 'transparent'.")
+	genCmd.Flags().IntVar(&tileGap, "tile-gap", 0, "Gap between tiles in pixels.")
+	genCmd.Flags().StringVar(&tileGapColorHex, "tile-gap-color", "transparent", "Color of the gap between tiles in hex format or 'transparent'.")
 	genCmd.Flags().StringVar(&bgSize, "bg-size", "cover", "Background size mode: 'cover' or 'contain'.")
 	genCmd.Flags().StringVar(&bgPosition, "bg-position", "center center", "Background position (e.g., 'left top', '50% 75%').")
 
@@ -293,10 +313,11 @@ func calculateAverageColor(img image.Image, startX, startY, endX, endY int) colo
 	}
 }
 
-func drawTile(img *image.RGBA, x, y, size int, c color.Color) {
+func drawTile(img *image.RGBA, x, y, size, gap int, c color.Color) {
 	bounds := img.Bounds()
-	for i := 0; i < size; i++ {
-		for j := 0; j < size; j++ {
+	// Draw a tile of size `size-gap` within the `size`x`size` cell.
+	for i := 0; i < size-gap; i++ {
+		for j := 0; j < size-gap; j++ {
 			px, py := x+j, y+i
 			if px >= bounds.Min.X && px < bounds.Max.X && py >= bounds.Min.Y && py < bounds.Max.Y {
 				img.Set(px, py, c)
