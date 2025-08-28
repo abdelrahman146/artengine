@@ -17,12 +17,13 @@ import (
 
 // Variables to hold the flag values
 var (
-	outputSizeStr string
-	tileSize      int
-	margin        int
-	bgColorHex    string
-	bgSize        string
-	bgPosition    string
+	outputSizeStr  string
+	tileSize       int
+	border         int
+	bgColorHex     string
+	borderColorHex string
+	bgSize         string
+	bgPosition     string
 )
 
 // genCmd represents the gen command
@@ -43,6 +44,11 @@ It provides CSS-like controls for sizing, positioning, and background color to f
 		}
 
 		backgroundColor, err := parseHexColor(bgColorHex)
+		if err != nil {
+			return err
+		}
+
+		borderColor, err := parseHexColor(borderColorHex)
 		if err != nil {
 			return err
 		}
@@ -68,9 +74,11 @@ It provides CSS-like controls for sizing, positioning, and background color to f
 		sourceWidthF := float64(sourceImage.Bounds().Max.X)
 		sourceHeightF := float64(sourceImage.Bounds().Max.Y)
 
+		marginInPixels := border * tileSize
+
 		// Apply margin to get the effective drawing area
-		effectiveOutputWidth := float64(outputWidth - (2 * margin))
-		effectiveOutputHeight := float64(outputHeight - (2 * margin))
+		effectiveOutputWidth := float64(outputWidth - (2 * marginInPixels))
+		effectiveOutputHeight := float64(outputHeight - (2 * marginInPixels))
 
 		sourceRatio := sourceWidthF / sourceHeightF
 		outputRatio := effectiveOutputWidth / effectiveOutputHeight
@@ -99,8 +107,8 @@ It provides CSS-like controls for sizing, positioning, and background color to f
 		overflowY := scaledHeight - effectiveOutputHeight
 
 		// The final offset includes the margin and the alignment pan
-		offsetX := float64(margin) - (overflowX * alignX)
-		offsetY := float64(margin) - (overflowY * alignY)
+		offsetX := float64(marginInPixels) - (overflowX * alignX)
+		offsetY := float64(marginInPixels) - (overflowY * alignY)
 
 		// --- 4. Create the Canvas and Draw ---
 		outputImage := image.NewRGBA(image.Rect(0, 0, outputWidth, outputHeight))
@@ -112,16 +120,21 @@ It provides CSS-like controls for sizing, positioning, and background color to f
 
 		for y := 0; y < outputHeight; y += tileSize {
 			for x := 0; x < outputWidth; x += tileSize {
-				// Find the corresponding region in the source image
-				sourceStartX := (float64(x) - offsetX) * scaleX
-				sourceStartY := (float64(y) - offsetY) * scaleY
-				sourceEndX := (float64(x+tileSize) - offsetX) * scaleX
-				sourceEndY := (float64(y+tileSize) - offsetY) * scaleY
+				// Check if the tile is inside the border
+				if x >= marginInPixels && x < outputWidth-marginInPixels && y >= marginInPixels && y < outputHeight-marginInPixels {
+					// Find the corresponding region in the source image
+					sourceStartX := (float64(x) - offsetX) * scaleX
+					sourceStartY := (float64(y) - offsetY) * scaleY
+					sourceEndX := (float64(x+tileSize) - offsetX) * scaleX
+					sourceEndY := (float64(y+tileSize) - offsetY) * scaleY
 
-				// Only draw if the tile is within the effective area
-				if x >= margin && x < outputWidth-margin && y >= margin && y < outputHeight-margin {
 					avgColor := calculateAverageColor(sourceImage, int(sourceStartX), int(sourceStartY), int(sourceEndX), int(sourceEndY))
-					drawTile(outputImage, x, y, tileSize, avgColor)
+					if avgColor != color.Transparent {
+						drawTile(outputImage, x, y, tileSize, avgColor)
+					}
+				} else {
+					// This is a border tile
+					drawTile(outputImage, x, y, tileSize, borderColor)
 				}
 			}
 		}
@@ -156,9 +169,10 @@ It provides CSS-like controls for sizing, positioning, and background color to f
 func init() {
 	rootCmd.AddCommand(genCmd)
 	genCmd.Flags().StringVarP(&outputSizeStr, "size", "s", "1920x1080", "Output image size in WxH format.")
-	genCmd.Flags().IntVarP(&tileSize, "tile-size", "t", 20, "Size of each pixel tile in the final artwork.")
-	genCmd.Flags().IntVarP(&margin, "margin", "m", 0, "Margin around the artwork in pixels.")
-	genCmd.Flags().StringVar(&bgColorHex, "bg-color", "#1a1a1a", "Background color in hex format (e.g., #RRGGBB).")
+	genCmd.Flags().IntVarP(&tileSize, "tile-size", "t", 32, "Size of each pixel tile in the final artwork.")
+	genCmd.Flags().IntVarP(&border, "border", "b", 1, "Border around the artwork in tiles.")
+	genCmd.Flags().StringVar(&bgColorHex, "bg-color", "transparent", "Background color in hex format (e.g., #RRGGBB) or 'transparent'.")
+	genCmd.Flags().StringVar(&borderColorHex, "border-color", "transparent", "Color of the border tiles in hex format or 'transparent'.")
 	genCmd.Flags().StringVar(&bgSize, "bg-size", "cover", "Background size mode: 'cover' or 'contain'.")
 	genCmd.Flags().StringVar(&bgPosition, "bg-position", "center center", "Background position (e.g., 'left top', '50% 75%').")
 
@@ -187,6 +201,10 @@ func parseSize(s string) (int, int, error) {
 }
 
 func parseHexColor(s string) (color.Color, error) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "transparent" {
+		return color.Transparent, nil
+	}
 	s = strings.TrimPrefix(s, "#")
 	if len(s) != 6 {
 		return nil, fmt.Errorf("invalid hex color format: expected 6 characters, got %d", len(s))
