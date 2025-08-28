@@ -17,15 +17,20 @@ import (
 
 // Variables to hold the flag values
 var (
-	outputSizeStr   string
-	tileSize        int
-	border          int
-	bgColorHex      string
-	borderColorHex  string
-	bgSize          string
-	bgPosition      string
-	tileGap         int
-	tileGapColorHex string
+	outputSizeStr      string
+	tileSize           int
+	border             int
+	bgColorHex         string
+	borderColorHex     string
+	bgSize             string
+	bgPosition         string
+	tileGap            int
+	tileGapColorHex    string
+	message            string
+	messageColorHex    string
+	messagePositionStr string
+	messageSize        int
+	messageLineHeight  int
 )
 
 // genCmd represents the gen command
@@ -119,7 +124,7 @@ It provides CSS-like controls for sizing, positioning, and background color to f
 
 		// --- 4. Create the Canvas and Draw ---
 		outputImage := image.NewRGBA(image.Rect(0, 0, outputWidth, outputHeight))
-		draw.Draw(outputImage, outputImage.Bounds(), &image.Uniform{backgroundColor}, image.Point{}, draw.Src)
+		draw.Draw(outputImage, outputImage.Bounds(), &image.Uniform{C: backgroundColor}, image.Point{}, draw.Src)
 
 		// --- 5. The Tiling Loop ---
 		scaleX := sourceWidthF / scaledWidth
@@ -130,7 +135,7 @@ It provides CSS-like controls for sizing, positioning, and background color to f
 				// First, fill the entire tile area with the gap color
 				if tileGap > 0 && tileGapColor != color.Transparent {
 					cellRect := image.Rect(x, y, x+tileSize, y+tileSize)
-					draw.Draw(outputImage, cellRect, &image.Uniform{tileGapColor}, image.Point{}, draw.Src)
+					draw.Draw(outputImage, cellRect, &image.Uniform{C: tileGapColor}, image.Point{}, draw.Src)
 				}
 
 				var finalTileColor color.Color
@@ -157,7 +162,63 @@ It provides CSS-like controls for sizing, positioning, and background color to f
 			}
 		}
 
-		// --- 6. Save the final image ---
+		// --- 6. Draw Message ---
+		if message != "" {
+			messageColor, err := parseHexColor(messageColorHex)
+			if err != nil {
+				return fmt.Errorf("invalid message color: %w", err)
+			}
+
+			startTileX, startTileY, err := parseTilePosition(messagePositionStr)
+			if err != nil {
+				return fmt.Errorf("invalid message position: %w", err)
+			}
+
+			lines := strings.Split(message, "\\n")
+
+			fontWidth := 5
+			fontHeight := 5
+			charSpacing := 1 // in tiles
+
+			cursorY := startTileY
+			for _, line := range lines {
+				cursorX := startTileX
+				for _, char := range strings.ToLower(line) {
+					if bitmap, ok := Font5x5[char]; ok {
+						for row, rowData := range bitmap {
+							for col, pixel := range rowData {
+								if pixel == '1' {
+									// Draw a scaled-up "pixel" of the character
+									for scaleY := 0; scaleY < messageSize; scaleY++ {
+										for scaleX := 0; scaleX < messageSize; scaleX++ {
+											tileX := cursorX + (col * messageSize) + scaleX
+											tileY := cursorY + (row * messageSize) + scaleY
+
+											px := tileX * tileSize
+											py := tileY * tileSize
+
+											if px < outputWidth && py < outputHeight {
+												if tileGap > 0 && tileGapColor != color.Transparent {
+													cellRect := image.Rect(px, py, px+tileSize, py+tileSize)
+													draw.Draw(outputImage, cellRect, &image.Uniform{C: tileGapColor}, image.Point{}, draw.Src)
+												}
+												drawTile(outputImage, px, py, tileSize, tileGap, messageColor)
+											}
+										}
+									}
+								}
+							}
+						}
+					}
+					// Advance cursor for the next character
+					cursorX += (fontWidth * messageSize) + charSpacing
+				}
+				// Advance cursor for the next line
+				cursorY += (fontHeight * messageSize) + messageLineHeight
+			}
+		}
+
+		// --- 7. Save the final image ---
 		outFile, err := os.Create(outputPath)
 		if err != nil {
 			return fmt.Errorf("could not create output file: %w", err)
@@ -179,7 +240,7 @@ It provides CSS-like controls for sizing, positioning, and background color to f
 			}
 		}
 
-		fmt.Printf("✅ Successfully created pixel art at %s", outputPath)
+		fmt.Printf("✅ Successfully created pixel art at %s\n", outputPath)
 		return nil
 	},
 }
@@ -195,16 +256,11 @@ func init() {
 	genCmd.Flags().StringVar(&tileGapColorHex, "tile-gap-color", "transparent", "Color of the gap between tiles in hex format or 'transparent'.")
 	genCmd.Flags().StringVar(&bgSize, "bg-size", "cover", "Background size mode: 'cover' or 'contain'.")
 	genCmd.Flags().StringVar(&bgPosition, "bg-position", "center center", "Background position (e.g., 'left top', '50% 75%').")
-
-	// Here you will define your flags and configuration settings.
-
-	// Cobra supports Persistent Flags which will work for this command
-	// and all subcommands, e.g.:
-	// genCmd.PersistentFlags().String("foo", "", "A help for foo")
-
-	// Cobra supports local flags which will only run when this command
-	// is called directly, e.g.:
-	// genCmd.Flags().BoolP("toggle", "t", false, "Help message for toggle")
+	genCmd.Flags().StringVar(&message, "message", "", "Message to display on the image.")
+	genCmd.Flags().StringVar(&messageColorHex, "message-color", "#ffffff", "Color of the message tiles.")
+	genCmd.Flags().StringVar(&messagePositionStr, "message-position", "0x0", "Position of the message in tiles (e.g., 10x20).")
+	genCmd.Flags().IntVar(&messageSize, "message-size", 1, "Scale factor for the message font.")
+	genCmd.Flags().IntVar(&messageLineHeight, "message-line-height", 1, "Line height for the message in tiles.")
 }
 
 func parseSize(s string) (int, int, error) {
@@ -218,6 +274,19 @@ func parseSize(s string) (int, int, error) {
 		return 0, 0, fmt.Errorf("invalid width or height value in size: %s", s)
 	}
 	return w, h, nil
+}
+
+func parseTilePosition(s string) (int, int, error) {
+	parts := strings.Split(strings.ToLower(s), "x")
+	if len(parts) != 2 {
+		return 0, 0, fmt.Errorf("invalid position format: expected XxY, got %s", s)
+	}
+	x, errX := strconv.Atoi(parts[0])
+	y, errY := strconv.Atoi(parts[1])
+	if errX != nil || errY != nil {
+		return 0, 0, fmt.Errorf("invalid x or y value in position: %s", s)
+	}
+	return x, y, nil
 }
 
 func parseHexColor(s string) (color.Color, error) {
