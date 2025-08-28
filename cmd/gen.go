@@ -29,8 +29,9 @@ var (
 	message            string
 	messageColorHex    string
 	messagePositionStr string
-	messageSize        int
-	messageLineHeight  int
+	messageSize        float64
+	messageLineHeight  float64
+	messageCharSpacing float64
 )
 
 // genCmd represents the gen command
@@ -176,45 +177,33 @@ It provides CSS-like controls for sizing, positioning, and background color to f
 
 			lines := strings.Split(message, "\\n")
 
-			fontWidth := 5
-			fontHeight := 5
-			charSpacing := 1 // in tiles
+			fontWidth := 5.0
+			fontHeight := 5.0
 
-			cursorY := startTileY
+			fontPixelWidth := messageSize * float64(tileSize)
+			fontPixelHeight := messageSize * float64(tileSize)
+			charSpacingPixels := messageCharSpacing * float64(tileSize)
+			lineHeightPixels := messageLineHeight * float64(tileSize)
+
+			cursorY := float64(startTileY * tileSize)
 			for _, line := range lines {
-				cursorX := startTileX
+				cursorX := float64(startTileX * tileSize)
 				for _, char := range strings.ToLower(line) {
 					if bitmap, ok := Font5x5[char]; ok {
 						for row, rowData := range bitmap {
 							for col, pixel := range rowData {
 								if pixel == '1' {
-									// Draw a scaled-up "pixel" of the character
-									for scaleY := 0; scaleY < messageSize; scaleY++ {
-										for scaleX := 0; scaleX < messageSize; scaleX++ {
-											tileX := cursorX + (col * messageSize) + scaleX
-											tileY := cursorY + (row * messageSize) + scaleY
-
-											px := tileX * tileSize
-											py := tileY * tileSize
-
-											if px < outputWidth && py < outputHeight {
-												if tileGap > 0 && tileGapColor != color.Transparent {
-													cellRect := image.Rect(px, py, px+tileSize, py+tileSize)
-													draw.Draw(outputImage, cellRect, &image.Uniform{C: tileGapColor}, image.Point{}, draw.Src)
-												}
-												drawTile(outputImage, px, py, tileSize, tileGap, messageColor)
-											}
-										}
-									}
+									px := cursorX + (float64(col) * fontPixelWidth)
+									py := cursorY + (float64(row) * fontPixelHeight)
+									rect := image.Rect(int(px), int(py), int(px+fontPixelWidth), int(py+fontPixelHeight))
+									draw.Draw(outputImage, rect, &image.Uniform{C: messageColor}, image.Point{}, draw.Src)
 								}
 							}
 						}
 					}
-					// Advance cursor for the next character
-					cursorX += (fontWidth * messageSize) + charSpacing
+					cursorX += (fontWidth * fontPixelWidth) + charSpacingPixels
 				}
-				// Advance cursor for the next line
-				cursorY += (fontHeight * messageSize) + messageLineHeight
+				cursorY += (fontHeight * fontPixelHeight) + lineHeightPixels
 			}
 		}
 
@@ -259,8 +248,9 @@ func init() {
 	genCmd.Flags().StringVar(&message, "message", "", "Message to display on the image.")
 	genCmd.Flags().StringVar(&messageColorHex, "message-color", "#ffffff", "Color of the message tiles.")
 	genCmd.Flags().StringVar(&messagePositionStr, "message-position", "0x0", "Position of the message in tiles (e.g., 10x20).")
-	genCmd.Flags().IntVar(&messageSize, "message-size", 1, "Scale factor for the message font.")
-	genCmd.Flags().IntVar(&messageLineHeight, "message-line-height", 1, "Line height for the message in tiles.")
+	genCmd.Flags().Float64Var(&messageSize, "message-size", 1.0, "Scale factor for the message font, relative to tile size.")
+	genCmd.Flags().Float64Var(&messageLineHeight, "message-line-height", 1.0, "Line height for the message in tiles.")
+	genCmd.Flags().Float64Var(&messageCharSpacing, "message-char-space", 1.0, "Spacing between characters in tiles.")
 }
 
 func parseSize(s string) (int, int, error) {
