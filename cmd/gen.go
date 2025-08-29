@@ -157,13 +157,17 @@ It provides controls for sizing, positioning, and background color to frame the 
 			}
 		}
 
-		// Position of the scaled image inside the image box, using --bg-position as tiles offset
-		bgPosTilesX, bgPosTilesY, err := parseTilePosition(bgPositionStr)
+		// Position of the scaled image inside the image box, using --bg-position
+		alignX, alignY, err := parseBgPosition(bgPositionStr)
 		if err != nil {
 			return fmt.Errorf("invalid bg-position: %w", err)
 		}
-		imgLeft := float64(imageBoxLeft + bgPosTilesX*tileSize)
-		imgTop := float64(imageBoxTop + bgPosTilesY*tileSize)
+		// Calculate the top-left corner of the scaled image within the imageBox.
+		// The formula (imageBoxW - scaledWidth) * alignX correctly positions the image.
+		// For "cover" (bgFit=false), (imageBoxW - scaledWidth) will be negative, correctly shifting the oversized image.
+		// For "contain" (bgFit=true), (imageBoxW - scaledWidth) will be positive, correctly positioning within the letterbox area.
+		imgLeft := float64(imageBoxLeft) + (float64(imageBoxW)-scaledWidth)*alignX
+		imgTop := float64(imageBoxTop) + (float64(imageBoxH)-scaledHeight)*alignY
 
 		// --- 4. Create the Canvas and Draw ---
 		outputImage := image.NewRGBA(image.Rect(0, 0, outputWidth, outputHeight))
@@ -287,7 +291,7 @@ func init() {
 	genCmd.Flags().StringVar(&imageSizeStr, "image-size", "fullxfull", "Image box size inside the canvas content area. Accepts WxH or 'full' in either dimension, e.g., 'full', 'fullx480', '800xfull'.")
 	genCmd.Flags().StringVar(&imagePositionStr, "image-position", "0x0", "Top-left position of the image box in tiles within the content area (e.g., 5x3).")
 	genCmd.Flags().BoolVar(&bgFit, "bg-fit", false, "If true, fit the whole image within --image-size (contain). If false, use cover behavior.")
-	genCmd.Flags().StringVar(&bgPositionStr, "bg-position", "0x0", "Offset of the image inside its box in tiles (relative to --image-size), e.g., 0x0.")
+	genCmd.Flags().StringVar(&bgPositionStr, "bg-position", "center", "Position of the background image inside its box. Uses CSS-like values like 'center', 'left top', '50% 50%', or even '30% -20%'.")
 	genCmd.Flags().StringVar(&message, "message", "", "Message to display on the image.")
 	genCmd.Flags().StringVar(&messageColorHex, "message-color", "#ffffff", "Color of the message tiles.")
 	genCmd.Flags().StringVar(&messagePositionStr, "message-position", "0x0", "Position of the message in tiles (e.g., 10x20).")
@@ -384,6 +388,10 @@ func parseBgPosition(s string) (float64, float64, error) {
 
 	// Handle single-value syntax like "center" or "top"
 	if len(parts) == 1 {
+		// A single value can be a keyword or a percentage.
+		// "left", "right", "center" are horizontal.
+		// "top", "bottom" are vertical.
+		// A percentage is horizontal by default.
 		switch parts[0] {
 		case "left", "right", "center":
 			parts = []string{parts[0], "center"} // eg. "left" becomes "left center"
@@ -415,9 +423,12 @@ func parseBgPosition(s string) (float64, float64, error) {
 	}
 
 	alignX, errX := parsePart(parts[0])
+	if errX != nil {
+		return 0, 0, fmt.Errorf("invalid X position: %w", errX)
+	}
 	alignY, errY := parsePart(parts[1])
-	if errX != nil || errY != nil {
-		return 0, 0, fmt.Errorf("error parsing position: %v, %v", errX, errY)
+	if errY != nil {
+		return 0, 0, fmt.Errorf("invalid Y position: %w", errY)
 	}
 	return alignX, alignY, nil
 }
