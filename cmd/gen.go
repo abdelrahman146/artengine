@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -34,18 +35,19 @@ var (
 	messageSize        float64
 	messageLineHeight  float64
 	messageCharSpacing float64
+	outputFormat       string
 )
 
 // genCmd represents the gen command
 var genCmd = &cobra.Command{
-	Use:   "gen [input_image] [output_image]",
+	Use:   "gen [input_image] [output_dir]",
 	Short: "A tool to create abstract pixelated art from an image.",
 	Long: `Pixelart converts any source image into a stylized, tiled abstraction.
 It provides controls for sizing, positioning, and background color to frame the artwork.`,
 	Args: cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		inputPath := args[0]
-		outputPath := args[1]
+		outputDir := args[1]
 
 		// --- 1. Parse all inputs and flags ---
 		outputWidth, outputHeight, err := parseSize(outputSizeStr)
@@ -67,6 +69,28 @@ It provides controls for sizing, positioning, and background color to frame the 
 		if err != nil {
 			return err
 		}
+
+		// Validate and normalize output format
+		fmtLower := strings.ToLower(strings.TrimSpace(outputFormat))
+		if fmtLower == "jpeg" {
+			fmtLower = "jpg"
+		}
+		if fmtLower != "png" && fmtLower != "jpg" {
+			return fmt.Errorf("invalid --output-format: %s; allowed: png, jpg", outputFormat)
+		}
+		outputFormat = fmtLower
+
+		// Ensure output directory exists
+		if err := os.MkdirAll(outputDir, 0o755); err != nil {
+			return fmt.Errorf("could not create output directory: %w", err)
+		}
+
+		// Prepare output filename from input base name and timestamp
+		base := filepath.Base(inputPath)
+		baseName := strings.TrimSuffix(base, filepath.Ext(base))
+		ts := time.Now().Format("20060102_150405")
+		generatedFileName := fmt.Sprintf("pixelart_%s-%s.%s", baseName, ts, outputFormat)
+		outputPath := filepath.Join(outputDir, generatedFileName)
 
 		// --- 2. Load the source image ---
 		file, err := os.Open(inputPath)
@@ -233,19 +257,17 @@ It provides controls for sizing, positioning, and background color to frame the 
 		}
 		defer outFile.Close()
 
-		switch strings.ToLower(filepath.Ext(outputPath)) {
-		case ".jpeg", ".jpg":
+		switch outputFormat {
+		case "jpg":
 			if err := jpeg.Encode(outFile, outputImage, nil); err != nil {
-				return fmt.Errorf("could not encode jpeg image: %w", err)
+				return fmt.Errorf("could not encode jpg image: %w", err)
 			}
-		case ".png":
+		case "png":
 			if err := png.Encode(outFile, outputImage); err != nil {
 				return fmt.Errorf("could not encode png image: %w", err)
 			}
 		default:
-			if err := png.Encode(outFile, outputImage); err != nil {
-				return fmt.Errorf("could not encode output image: %w", err)
-			}
+			return fmt.Errorf("unsupported output format: %s", outputFormat)
 		}
 
 		fmt.Printf("✅ Successfully created pixel art at %s\n", outputPath)
@@ -272,6 +294,7 @@ func init() {
 	genCmd.Flags().Float64Var(&messageSize, "message-size", 1.0, "Scale factor for the message font, relative to tile size.")
 	genCmd.Flags().Float64Var(&messageLineHeight, "message-line-height", 1.0, "Line height for the message in tiles.")
 	genCmd.Flags().Float64Var(&messageCharSpacing, "message-char-space", 1.0, "Spacing between characters in tiles.")
+	genCmd.Flags().StringVar(&outputFormat, "output-format", "png", "Output image format: png or jpg.")
 }
 
 func parseSize(s string) (int, int, error) {
