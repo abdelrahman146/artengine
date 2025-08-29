@@ -22,8 +22,10 @@ var (
 	border             int
 	bgColorHex         string
 	borderColorHex     string
-	bgSize             string
-	bgPosition         string
+	imageSizeStr       string
+	imagePositionStr   string
+	bgPositionStr      string
+	bgFit              bool
 	tileGap            int
 	tileGapColorHex    string
 	message            string
@@ -66,11 +68,6 @@ It provides CSS-like controls for sizing, positioning, and background color to f
 			return err
 		}
 
-		alignX, alignY, err := parseBgPosition(bgPosition)
-		if err != nil {
-			return err
-		}
-
 		// --- 2. Load the source image ---
 		file, err := os.Open(inputPath)
 		if err != nil {
@@ -93,35 +90,56 @@ It provides CSS-like controls for sizing, positioning, and background color to f
 		effectiveOutputWidth := float64(outputWidth - (2 * marginInPixels))
 		effectiveOutputHeight := float64(outputHeight - (2 * marginInPixels))
 
-		sourceRatio := sourceWidthF / sourceHeightF
-		outputRatio := effectiveOutputWidth / effectiveOutputHeight
+		// Determine image box (placement area) based on --image-size and --image-position
+		imageBoxW, imageBoxH, err := parseImageSize(imageSizeStr, int(effectiveOutputWidth), int(effectiveOutputHeight))
+		if err != nil {
+			return err
+		}
+		imgPosTilesX, imgPosTilesY, err := parseTilePosition(imagePositionStr)
+		if err != nil {
+			return fmt.Errorf("invalid image position: %w", err)
+		}
+		imageBoxLeft := marginInPixels + (imgPosTilesX * tileSize)
+		imageBoxTop := marginInPixels + (imgPosTilesY * tileSize)
+		// Clamp image box to stay within content area
+		maxBoxW := int(effectiveOutputWidth) - (imgPosTilesX * tileSize)
+		maxBoxH := int(effectiveOutputHeight) - (imgPosTilesY * tileSize)
+		if imageBoxW > maxBoxW {
+			imageBoxW = maxBoxW
+		}
+		if imageBoxH > maxBoxH {
+			imageBoxH = maxBoxH
+		}
 
+		// Scale source image within image box using --bg-fit (true=contain, false=cover)
+		sourceRatio := sourceWidthF / sourceHeightF
+		boxRatio := float64(imageBoxW) / float64(imageBoxH)
 		var scaledWidth, scaledHeight float64
-		if bgSize == "contain" { // Fit logic
-			if sourceRatio > outputRatio {
-				scaledWidth = effectiveOutputWidth
+		if bgFit { // contain
+			if sourceRatio > boxRatio {
+				scaledWidth = float64(imageBoxW)
 				scaledHeight = scaledWidth / sourceRatio
 			} else {
-				scaledHeight = effectiveOutputHeight
+				scaledHeight = float64(imageBoxH)
 				scaledWidth = scaledHeight * sourceRatio
 			}
-		} else { // "cover" logic (default)
-			if sourceRatio > outputRatio {
-				scaledHeight = effectiveOutputHeight
+		} else { // cover
+			if sourceRatio > boxRatio {
+				scaledHeight = float64(imageBoxH)
 				scaledWidth = scaledHeight * sourceRatio
 			} else {
-				scaledWidth = effectiveOutputWidth
+				scaledWidth = float64(imageBoxW)
 				scaledHeight = scaledWidth / sourceRatio
 			}
 		}
 
-		// Calculate offsets for positioning
-		overflowX := scaledWidth - effectiveOutputWidth
-		overflowY := scaledHeight - effectiveOutputHeight
-
-		// The final offset includes the margin and the alignment pan
-		offsetX := float64(marginInPixels) - (overflowX * alignX)
-		offsetY := float64(marginInPixels) - (overflowY * alignY)
+		// Position of the scaled image inside the image box, using --bg-position as tiles offset
+		bgPosTilesX, bgPosTilesY, err := parseTilePosition(bgPositionStr)
+		if err != nil {
+			return fmt.Errorf("invalid bg-position: %w", err)
+		}
+		imgLeft := float64(imageBoxLeft + bgPosTilesX*tileSize)
+		imgTop := float64(imageBoxTop + bgPosTilesY*tileSize)
 
 		// --- 4. Create the Canvas and Draw ---
 		outputImage := image.NewRGBA(image.Rect(0, 0, outputWidth, outputHeight))
@@ -133,33 +151,33 @@ It provides CSS-like controls for sizing, positioning, and background color to f
 
 		for y := 0; y < outputHeight; y += tileSize {
 			for x := 0; x < outputWidth; x += tileSize {
-				// First, fill the entire tile area with the gap color
-				if tileGap > 0 && tileGapColor != color.Transparent {
-					cellRect := image.Rect(x, y, x+tileSize, y+tileSize)
-					draw.Draw(outputImage, cellRect, &image.Uniform{C: tileGapColor}, image.Point{}, draw.Src)
-				}
-
-				var finalTileColor color.Color
 				isContentTile := x >= marginInPixels && x < outputWidth-marginInPixels && y >= marginInPixels && y < outputHeight-marginInPixels
 
 				if isContentTile {
-					// Find the corresponding region in the source image
-					sourceStartX := (float64(x) - offsetX) * scaleX
-					sourceStartY := (float64(y) - offsetY) * scaleY
-					sourceEndX := (float64(x+tileSize) - offsetX) * scaleX
-					sourceEndY := (float64(y+tileSize) - offsetY) * scaleY
+					// For content tiles, optionally fill gap background first
+					if tileGap > 0 && tileGapColor != color.Transparent {
+						cellRect := image.Rect(x, y, x+tileSize, y+tileSize)
+						draw.Draw(outputImage, cellRect, &image.Uniform{C: tileGapColor}, image.Point{}, draw.Src)
+					}
+
+					// Map canvas tile area into source image via the scaled image within the image box
+					sourceStartX := (float64(x) - imgLeft) * scaleX
+					sourceStartY := (float64(y) - imgTop) * scaleY
+					sourceEndX := (float64(x+tileSize) - imgLeft) * scaleX
+					sourceEndY := (float64(y+tileSize) - imgTop) * scaleY
 
 					avgColor := calculateAverageColor(sourceImage, int(sourceStartX), int(sourceStartY), int(sourceEndX), int(sourceEndY))
+					var finalTileColor color.Color
 					if avgColor != color.Transparent {
 						finalTileColor = avgColor
 					} else {
-						finalTileColor = backgroundColor // Use background color for empty content areas
+						finalTileColor = backgroundColor // Use background color for areas outside the placed image
 					}
+					drawTile(outputImage, x, y, tileSize, tileGap, finalTileColor)
 				} else {
-					// This is a border tile
-					finalTileColor = borderColor
+					// Border tiles: draw solid border color with no gap fill to prevent bleeding
+					drawTile(outputImage, x, y, tileSize, 0, borderColor)
 				}
-				drawTile(outputImage, x, y, tileSize, tileGap, finalTileColor)
 			}
 		}
 
@@ -243,8 +261,10 @@ func init() {
 	genCmd.Flags().StringVar(&borderColorHex, "border-color", "transparent", "Color of the border tiles in hex format or 'transparent'.")
 	genCmd.Flags().IntVar(&tileGap, "tile-gap", 0, "Gap between tiles in pixels.")
 	genCmd.Flags().StringVar(&tileGapColorHex, "tile-gap-color", "transparent", "Color of the gap between tiles in hex format or 'transparent'.")
-	genCmd.Flags().StringVar(&bgSize, "bg-size", "cover", "Background size mode: 'cover' or 'contain'.")
-	genCmd.Flags().StringVar(&bgPosition, "bg-position", "center center", "Background position (e.g., 'left top', '50% 75%').")
+	genCmd.Flags().StringVar(&imageSizeStr, "image-size", "fullxfull", "Image box size inside the canvas content area. Accepts WxH or 'full' in either dimension, e.g., 'full', 'fullx480', '800xfull'.")
+	genCmd.Flags().StringVar(&imagePositionStr, "image-position", "0x0", "Top-left position of the image box in tiles within the content area (e.g., 5x3).")
+	genCmd.Flags().BoolVar(&bgFit, "bg-fit", false, "If true, fit the whole image within --image-size (contain). If false, use cover behavior.")
+	genCmd.Flags().StringVar(&bgPositionStr, "bg-position", "0x0", "Offset of the image inside its box in tiles (relative to --image-size), e.g., 0x0.")
 	genCmd.Flags().StringVar(&message, "message", "", "Message to display on the image.")
 	genCmd.Flags().StringVar(&messageColorHex, "message-color", "#ffffff", "Color of the message tiles.")
 	genCmd.Flags().StringVar(&messagePositionStr, "message-position", "0x0", "Position of the message in tiles (e.g., 10x20).")
@@ -262,6 +282,41 @@ func parseSize(s string) (int, int, error) {
 	h, errH := strconv.Atoi(parts[1])
 	if errW != nil || errH != nil {
 		return 0, 0, fmt.Errorf("invalid width or height value in size: %s", s)
+	}
+	return w, h, nil
+}
+
+// parseImageSize parses --image-size which can be like WxH or use 'full' for either dimension.
+// 'full' means full content (canvas minus border) dimension.
+func parseImageSize(s string, effectiveW, effectiveH int) (int, int, error) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "full" || s == "fullxfull" {
+		return effectiveW, effectiveH, nil
+	}
+	parts := strings.Split(s, "x")
+	if len(parts) != 2 {
+		return 0, 0, fmt.Errorf("invalid image-size format: expected WxH or 'full', got %s", s)
+	}
+	var w, h int
+	var err error
+	if parts[0] == "full" {
+		w = effectiveW
+	} else {
+		w, err = strconv.Atoi(parts[0])
+		if err != nil {
+			return 0, 0, fmt.Errorf("invalid width in image-size: %s", parts[0])
+		}
+	}
+	if parts[1] == "full" {
+		h = effectiveH
+	} else {
+		h, err = strconv.Atoi(parts[1])
+		if err != nil {
+			return 0, 0, fmt.Errorf("invalid height in image-size: %s", parts[1])
+		}
+	}
+	if w <= 0 || h <= 0 {
+		return 0, 0, fmt.Errorf("image-size dimensions must be positive, got %dx%d", w, h)
 	}
 	return w, h, nil
 }
