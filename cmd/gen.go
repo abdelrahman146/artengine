@@ -41,7 +41,7 @@ var genCmd = &cobra.Command{
 	Use:   "gen [input_image] [output_image]",
 	Short: "A tool to create abstract pixelated art from an image.",
 	Long: `Pixelart converts any source image into a stylized, tiled abstraction.
-It provides CSS-like controls for sizing, positioning, and background color to frame the artwork.`,
+It provides controls for sizing, positioning, and background color to frame the artwork.`,
 	Args: cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		inputPath := args[0]
