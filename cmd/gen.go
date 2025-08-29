@@ -145,39 +145,36 @@ It provides CSS-like controls for sizing, positioning, and background color to f
 		outputImage := image.NewRGBA(image.Rect(0, 0, outputWidth, outputHeight))
 		draw.Draw(outputImage, outputImage.Bounds(), &image.Uniform{C: backgroundColor}, image.Point{}, draw.Src)
 
-		// --- 5. The Tiling Loop ---
+		// --- 5. The Tiling Loop (content only; border drawn later) ---
 		scaleX := sourceWidthF / scaledWidth
 		scaleY := sourceHeightF / scaledHeight
 
-		for y := 0; y < outputHeight; y += tileSize {
-			for x := 0; x < outputWidth; x += tileSize {
-				isContentTile := x >= marginInPixels && x < outputWidth-marginInPixels && y >= marginInPixels && y < outputHeight-marginInPixels
-
-				if isContentTile {
-					// For content tiles, optionally fill gap background first
-					if tileGap > 0 && tileGapColor != color.Transparent {
-						cellRect := image.Rect(x, y, x+tileSize, y+tileSize)
-						draw.Draw(outputImage, cellRect, &image.Uniform{C: tileGapColor}, image.Point{}, draw.Src)
-					}
-
-					// Map canvas tile area into source image via the scaled image within the image box
-					sourceStartX := (float64(x) - imgLeft) * scaleX
-					sourceStartY := (float64(y) - imgTop) * scaleY
-					sourceEndX := (float64(x+tileSize) - imgLeft) * scaleX
-					sourceEndY := (float64(y+tileSize) - imgTop) * scaleY
-
-					avgColor := calculateAverageColor(sourceImage, int(sourceStartX), int(sourceStartY), int(sourceEndX), int(sourceEndY))
-					var finalTileColor color.Color
-					if avgColor != color.Transparent {
-						finalTileColor = avgColor
-					} else {
-						finalTileColor = backgroundColor // Use background color for areas outside the placed image
-					}
-					drawTile(outputImage, x, y, tileSize, tileGap, finalTileColor)
-				} else {
-					// Border tiles: draw solid border color with no gap fill to prevent bleeding
-					drawTile(outputImage, x, y, tileSize, 0, borderColor)
+		contentLeft, contentTop := marginInPixels, marginInPixels
+		contentRight, contentBottom := outputWidth-marginInPixels, outputHeight-marginInPixels
+		// Draw tiles up to the edge; allow overflow into the border.
+		// The border (drawn last) will cover any overflow so there is no gap.
+		for y := contentTop; y < contentBottom; y += tileSize {
+			for x := contentLeft; x < contentRight; x += tileSize {
+				// For content tiles, optionally fill gap background first
+				if tileGap > 0 && tileGapColor != color.Transparent {
+					cellRect := image.Rect(x, y, x+tileSize, y+tileSize)
+					draw.Draw(outputImage, cellRect, &image.Uniform{C: tileGapColor}, image.Point{}, draw.Src)
 				}
+
+				// Map canvas tile area into source image via the scaled image within the image box
+				sourceStartX := (float64(x) - imgLeft) * scaleX
+				sourceStartY := (float64(y) - imgTop) * scaleY
+				sourceEndX := (float64(x+tileSize) - imgLeft) * scaleX
+				sourceEndY := (float64(y+tileSize) - imgTop) * scaleY
+
+				avgColor := calculateAverageColor(sourceImage, int(sourceStartX), int(sourceStartY), int(sourceEndX), int(sourceEndY))
+				var finalTileColor color.Color
+				if avgColor != color.Transparent {
+					finalTileColor = avgColor
+				} else {
+					finalTileColor = backgroundColor // Use background color for areas outside the placed image
+				}
+				drawTile(outputImage, x, y, tileSize, tileGap, finalTileColor)
 			}
 		}
 
@@ -225,7 +222,11 @@ It provides CSS-like controls for sizing, positioning, and background color to f
 			}
 		}
 
-		// --- 7. Save the final image ---
+		// --- 7. Draw Border LAST so nothing can bleed over it ---
+		if border > 0 {
+			drawBorderBands(outputImage, border*tileSize, borderColor)
+		}
+		// --- 8. Save the final image ---
 		outFile, err := os.Create(outputPath)
 		if err != nil {
 			return fmt.Errorf("could not create output file: %w", err)
@@ -438,4 +439,21 @@ func drawTile(img *image.RGBA, x, y, size, gap int, c color.Color) {
 			}
 		}
 	}
+}
+
+func drawBorderBands(img *image.RGBA, borderPx int, c color.Color) {
+	if borderPx <= 0 {
+		return
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+
+	// Top
+	draw.Draw(img, image.Rect(0, 0, w, borderPx), &image.Uniform{C: c}, image.Point{}, draw.Src)
+	// Bottom
+	draw.Draw(img, image.Rect(0, h-borderPx, w, h), &image.Uniform{C: c}, image.Point{}, draw.Src)
+	// Left
+	draw.Draw(img, image.Rect(0, 0, borderPx, h), &image.Uniform{C: c}, image.Point{}, draw.Src)
+	// Right
+	draw.Draw(img, image.Rect(w-borderPx, 0, w, h), &image.Uniform{C: c}, image.Point{}, draw.Src)
 }
